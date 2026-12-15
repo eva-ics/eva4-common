@@ -1,6 +1,6 @@
 [package]
 name = "eva-common"
-version = "0.4.11"
+version = "0.4.12"
 edition = "2024"
 authors = ["Serhij S. <div@altertech.com>"]
 license = "Apache-2.0"
@@ -59,7 +59,7 @@ num-traits = { version = "0.2.17", optional = true }
 thiserror = { version = "1.0.51", optional = true }
 remain = { version = "0.2.11", optional = true }
 chrono = { version = "0.4.31", optional = true }
-env_logger = { version = "0.10", optional = true }
+env_logger = { version = "0.11.8", optional = true }
 binrw = { version = "0.13.3", optional = true }
 gst = { version = "0.24", package = "gstreamer", optional = true }
 gst-video = { version = "0.24", package = "gstreamer-video", optional = true }
