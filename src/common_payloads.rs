@@ -4,6 +4,7 @@ use crate::value::Value;
 use rand::rng;
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic;
 use std::time::Duration;
@@ -234,4 +235,38 @@ impl<T> Iterator for SingleIter<T> {
     fn next(&mut self) -> Option<Self::Item> {
         self.0.take()
     }
+}
+
+/// Allocator snapshot with byte counters. Unsupported metrics are omitted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllocatorSnapshot {
+    pub kind: String,
+    pub stats: BTreeMap<AllocatorStat, u64>,
+}
+
+/// Allocator metrics use snake_case both on the wire and in text.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    strum::EnumString,
+    strum::AsRefStr,
+    strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum AllocatorStat {
+    Allocated,
+    Committed,
+    PeakCommitted,
+    Reserved,
+    PeakReserved,
 }

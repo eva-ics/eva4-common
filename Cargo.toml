@@ -1,6 +1,6 @@
 [package]
 name = "eva-common"
-version = "0.4.10"
+version = "0.4.11"
 edition = "2024"
 authors = ["Serhij S. <div@altertech.com>"]
 license = "Apache-2.0"
@@ -85,7 +85,7 @@ dataconv = ["dep:hex", "dep:regex", "dep:uuid"] # data conversion bindings
 cache = ["dep:tokio", "dep:sqlx", "payload"]
 payload = ["dep:rmp-serde"]
 logic = []
-common-payloads = ["dep:uuid", "dep:rand", "acl"]
+common-payloads = ["dep:strum", "dep:uuid", "dep:rand", "acl"]
 hyper-tools = ["dep:hyper", "dep:hyper-static"]
 full = ["acl", "actions", "events", "time", "bus-rpc", "services", "registry", "workers",
   "dataconv", "db", "cache", "hyper-tools", "extended-value", "common-payloads", "payload",
