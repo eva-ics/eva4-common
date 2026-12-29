@@ -34,7 +34,7 @@ impl FromStr for Time {
         if let Ok(v) = s.parse::<f64>() {
             Ok(v.into())
         } else {
-            Ok(dateparser::parse(s).map_err(Error::invalid_data)?.into())
+            Ok(parse_datetime(s)?.into())
         }
     }
 }
@@ -370,76 +370,91 @@ impl core::ops::Sub<Duration> for Time {
     }
 }
 
-mod convert_chrono {
+pub(crate) fn parse_datetime(s: &str) -> EResult<jiff::Timestamp> {
+    use jiff::{
+        Timestamp, ZonedDateTime,
+        civil::{Date, DateTime},
+        tz::TimeZone,
+    };
+    let s = s.trim();
+    if let Ok(ts) = s.parse::<Timestamp>() {
+        return Ok(ts);
+    }
+    if let Ok(zoned) = s.parse::<ZonedDateTime>() {
+        return Ok(zoned.timestamp());
+    }
+    if let Ok(zoned) = jiff::fmt::rfc2822::parse(s) {
+        return Ok(zoned.timestamp());
+    }
+    let local = s
+        .parse::<DateTime>()
+        .or_else(|_| s.parse::<Date>().map(|date| date.at(0, 0, 0, 0)))
+        .map_err(Error::invalid_data)?;
+    TimeZone::system()
+        .to_timestamp(local)
+        .map_err(Error::invalid_data)
+}
+
+mod convert_jiff {
     use super::Time;
     use crate::{EResult, Error};
-    use chrono::{DateTime, Local, NaiveDateTime, Utc};
+    use jiff::{Timestamp, ZonedDateTime, civil::DateTime, tz::TimeZone};
 
-    impl TryFrom<Time> for NaiveDateTime {
-        type Error = Error;
-        #[inline]
-        fn try_from(t: Time) -> EResult<Self> {
-            let dt = DateTime::from_timestamp(i64::try_from(t.sec)?, u32::try_from(t.nsec)?)
-                .ok_or_else(|| Error::invalid_data("unable to convert timestamp"))?;
-            Ok(dt.naive_local())
-        }
-    }
-    impl TryFrom<Time> for DateTime<Utc> {
+    impl TryFrom<Time> for Timestamp {
         type Error = Error;
         fn try_from(t: Time) -> EResult<Self> {
-            let nt = NaiveDateTime::try_from(t)?;
-            let dt_utc = DateTime::<Utc>::from_naive_utc_and_offset(nt, Utc);
-            Ok(dt_utc)
-        }
-    }
-    impl TryFrom<Time> for DateTime<Local> {
-        type Error = Error;
-        fn try_from(t: Time) -> EResult<Self> {
-            let dt_utc = DateTime::<Utc>::try_from(t)?;
-            Ok(DateTime::from(dt_utc))
+            Self::new(i64::try_from(t.sec)?, i32::try_from(t.nsec)?).map_err(Error::invalid_data)
         }
     }
 
-    impl From<NaiveDateTime> for Time {
-        #[allow(deprecated)]
-        fn from(datetime: NaiveDateTime) -> Self {
-            Time {
-                sec: u64::try_from(datetime.and_utc().timestamp()).unwrap_or_default(),
-                nsec: u64::from(datetime.timestamp_subsec_nanos()),
+    impl TryFrom<Time> for DateTime {
+        type Error = Error;
+        fn try_from(t: Time) -> EResult<Self> {
+            Ok(TimeZone::UTC.to_datetime(t.try_into()?))
+        }
+    }
+
+    impl TryFrom<Time> for ZonedDateTime {
+        type Error = Error;
+        fn try_from(t: Time) -> EResult<Self> {
+            Ok(Timestamp::try_from(t)?.to_zoned_datetime(TimeZone::system()))
+        }
+    }
+
+    impl From<Timestamp> for Time {
+        fn from(ts: Timestamp) -> Self {
+            Self {
+                sec: u64::try_from(ts.as_second()).unwrap_or_default(),
+                nsec: u64::try_from(ts.subsec_nanosecond()).unwrap_or_default(),
             }
         }
     }
 
-    impl From<DateTime<Utc>> for Time {
-        fn from(datetime: DateTime<Utc>) -> Self {
-            Time {
-                sec: u64::try_from(datetime.timestamp()).unwrap_or_default(),
-                nsec: u64::from(datetime.timestamp_subsec_nanos()),
-            }
+    impl From<ZonedDateTime> for Time {
+        fn from(dt: ZonedDateTime) -> Self {
+            dt.timestamp().into()
         }
     }
 
-    impl From<DateTime<Local>> for Time {
-        fn from(datetime: DateTime<Local>) -> Self {
-            Time {
-                sec: u64::try_from(datetime.timestamp()).unwrap_or_default(),
-                nsec: u64::from(datetime.timestamp_subsec_nanos()),
-            }
+    impl TryFrom<DateTime> for Time {
+        type Error = Error;
+        fn try_from(dt: DateTime) -> EResult<Self> {
+            Ok(TimeZone::UTC
+                .to_timestamp(dt)
+                .map_err(Error::invalid_data)?
+                .into())
         }
     }
 
     impl Time {
-        #[inline]
-        pub fn try_into_naivedatetime(self) -> EResult<NaiveDateTime> {
+        pub fn try_into_naivedatetime(self) -> EResult<DateTime> {
             self.try_into()
         }
-        #[inline]
-        pub fn try_into_datetime_local(self) -> EResult<DateTime<Local>> {
+        pub fn try_into_datetime_local(self) -> EResult<ZonedDateTime> {
             self.try_into()
         }
-        #[inline]
-        pub fn try_into_datetime_utc(self) -> EResult<DateTime<Utc>> {
-            self.try_into()
+        pub fn try_into_datetime_utc(self) -> EResult<ZonedDateTime> {
+            Ok(Timestamp::try_from(self)?.to_zoned_datetime(TimeZone::UTC))
         }
     }
 }
@@ -511,6 +526,26 @@ pub fn ts_from_ns(ts: u64) -> f64 {
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::Time;
+    #[test]
+    fn jiff_round_trip() {
+        let t: Time = "2023-11-14T23:13:20.123456789+01:00".parse().unwrap();
+        assert_eq!(t.timestamp_ns(), 1_700_000_000_123_456_789);
+        assert_eq!(Time::from(t.try_into_datetime_local().unwrap()), t);
+        assert_eq!(Time::from(t.try_into_datetime_utc().unwrap()), t);
+        assert_eq!(
+            Time::try_from(t.try_into_naivedatetime().unwrap()).unwrap(),
+            t
+        );
+        assert_eq!(
+            "Thu, 01 Jan 1970 00:00:00 GMT"
+                .parse::<Time>()
+                .unwrap()
+                .timestamp_ns(),
+            0
+        );
+        assert!("2026-02-30".parse::<Time>().is_err());
+    }
+
     #[test]
     fn test_time() {
         let timestamp = 1_632_093_707.189_334_9;

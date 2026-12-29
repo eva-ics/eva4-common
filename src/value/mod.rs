@@ -595,9 +595,9 @@ impl Value {
                 let now = crate::time::now_ns_float();
                 Ok(if tf_past { now - v } else { now + v })
             } else {
-                let d = dateparser::parse(s).map_err(Error::invalid_data)?;
+                let d = crate::time::parse_datetime(s)?;
                 let timestamp =
-                    d.timestamp() as f64 + f64::from(d.timestamp_subsec_nanos()) / 1_000_000_000.0;
+                    d.as_second() as f64 + f64::from(d.subsec_nanosecond()) / 1_000_000_000.0;
                 Ok(timestamp)
             }
         } else {

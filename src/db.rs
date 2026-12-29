@@ -1,5 +1,5 @@
 /// Database functions (sqlx-based) and dynamic wrapper
-/// Currently supported sqlx 0.6 only
+/// SQLx 0.9
 ///
 /// Supported databases: Sqlite, PostgresSQL
 ///
@@ -21,7 +21,6 @@ use sqlx::sqlite::{self, SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Decode, Encode};
 use sqlx::{PgPool, SqlitePool, postgres};
 use sqlx::{Postgres, Sqlite, Type};
-use std::borrow::Cow;
 use std::str::FromStr as _;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -75,19 +74,9 @@ impl<'r> Decode<'r, Postgres> for OID {
     }
 }
 
-impl<'q> Encode<'q, Sqlite> for OID {
-    fn encode(self, args: &mut Vec<sqlite::SqliteArgumentValue<'q>>) -> ResultIsNull {
-        args.push(sqlite::SqliteArgumentValue::Text(Cow::Owned(
-            self.to_string(),
-        )));
-
-        Ok(IsNull::No)
-    }
-    fn encode_by_ref(&self, args: &mut Vec<sqlite::SqliteArgumentValue<'q>>) -> ResultIsNull {
-        args.push(sqlite::SqliteArgumentValue::Text(Cow::Owned(
-            self.to_string(),
-        )));
-        Ok(IsNull::No)
+impl Encode<'_, Sqlite> for OID {
+    fn encode_by_ref(&self, args: &mut sqlite::SqliteArgumentsBuffer) -> ResultIsNull {
+        <String as Encode<Sqlite>>::encode(self.to_string(), args)
     }
 
     fn size_hint(&self) -> usize {
@@ -151,19 +140,9 @@ impl<'r> Decode<'r, Postgres> for OIDMask {
 }
 
 #[cfg(feature = "acl")]
-impl<'q> Encode<'q, Sqlite> for OIDMask {
-    fn encode(self, args: &mut Vec<sqlite::SqliteArgumentValue<'q>>) -> ResultIsNull {
-        args.push(sqlite::SqliteArgumentValue::Text(Cow::Owned(
-            self.to_string(),
-        )));
-
-        Ok(IsNull::No)
-    }
-    fn encode_by_ref(&self, args: &mut Vec<sqlite::SqliteArgumentValue<'q>>) -> ResultIsNull {
-        args.push(sqlite::SqliteArgumentValue::Text(Cow::Owned(
-            self.to_string(),
-        )));
-        Ok(IsNull::No)
+impl Encode<'_, Sqlite> for OIDMask {
+    fn encode_by_ref(&self, args: &mut sqlite::SqliteArgumentsBuffer) -> ResultIsNull {
+        <String as Encode<Sqlite>>::encode(self.to_string(), args)
     }
 }
 
@@ -192,7 +171,7 @@ impl Type<Postgres> for Value {
 }
 
 impl Encode<'_, Sqlite> for Value {
-    fn encode_by_ref(&self, buf: &mut Vec<sqlite::SqliteArgumentValue<'_>>) -> ResultIsNull {
+    fn encode_by_ref(&self, buf: &mut sqlite::SqliteArgumentsBuffer) -> ResultIsNull {
         let json_string_value =
             serde_json::to_string(self).expect("serde_json failed to convert to string");
         Encode::<Sqlite>::encode(json_string_value, buf)
@@ -229,8 +208,8 @@ mod time_impl {
     use super::ResultIsNull;
     use crate::time::Time;
     use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
-    use sqlx::sqlite::{SqliteArgumentValue, SqliteTypeInfo, SqliteValueRef};
-    use sqlx::{Decode, Encode, Postgres, Sqlite, Type, encode::IsNull, error::BoxDynError};
+    use sqlx::sqlite::{SqliteArgumentsBuffer, SqliteTypeInfo, SqliteValueRef};
+    use sqlx::{Decode, Encode, Postgres, Sqlite, Type, error::BoxDynError};
 
     const J2000_EPOCH_US: i64 = 946_684_800_000_000;
 
@@ -247,13 +226,9 @@ mod time_impl {
         }
     }
 
-    impl<'q> Encode<'q, Sqlite> for Time {
-        fn encode_by_ref(&self, args: &mut Vec<SqliteArgumentValue<'q>>) -> ResultIsNull {
-            args.push(SqliteArgumentValue::Int64(
-                i64::try_from(self.timestamp_ns()).expect("timestamp too large"),
-            ));
-
-            Ok(IsNull::No)
+    impl Encode<'_, Sqlite> for Time {
+        fn encode_by_ref(&self, args: &mut SqliteArgumentsBuffer) -> ResultIsNull {
+            <i64 as Encode<Sqlite>>::encode(i64::try_from(self.timestamp_ns())?, args)
         }
     }
 
@@ -332,7 +307,7 @@ impl DbPool {
             DbPool::Postgres(_) => DbKind::Postgres,
         }
     }
-    pub async fn execute(&self, q: &str) -> EResult<()> {
+    pub async fn execute(&self, q: impl sqlx::SqlSafeStr) -> EResult<()> {
         match self {
             DbPool::Sqlite(p) => {
                 sqlx::query(q).execute(p).await?;
@@ -363,7 +338,7 @@ impl Transaction<'_> {
             Transaction::Postgres(_) => DbKind::Postgres,
         }
     }
-    pub async fn execute(&mut self, q: &str) -> EResult<()> {
+    pub async fn execute(&mut self, q: impl sqlx::SqlSafeStr) -> EResult<()> {
         match self {
             Transaction::Sqlite(p) => {
                 sqlx::query(q).execute(&mut **p).await?;
@@ -415,5 +390,27 @@ pub async fn create_pool(conn: &str, pool_size: u32, timeout: Duration) -> EResu
         ))
     } else {
         Err(Error::unsupported("Unsupported database kind"))
+    }
+}
+
+#[cfg(all(test, feature = "time"))]
+mod sqlite_tests {
+    use super::*;
+    use crate::time::Time;
+
+    #[tokio::test]
+    async fn sqlite_round_trip() -> EResult<()> {
+        let pool = SqlitePool::connect("sqlite::memory:").await?;
+        let oid: OID = "sensor:test/temperature".parse()?;
+        let t = Time::from_timestamp_ns(1_700_000_000_123_456_789);
+        let value = Value::String("test".into());
+        let row: (OID, Time, Value) = sqlx::query_as("SELECT ?, ?, ?")
+            .bind(&oid)
+            .bind(t)
+            .bind(&value)
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(row, (oid, t, value));
+        Ok(())
     }
 }
