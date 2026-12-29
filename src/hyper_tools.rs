@@ -1,6 +1,9 @@
 use crate::ErrorKind;
 use crate::value::{Value, to_value};
-use hyper::{Body, HeaderMap, Response, StatusCode, http};
+pub use axum::body::Body;
+use http_body_util::BodyExt;
+pub use hyper::Response;
+use hyper::{HeaderMap, StatusCode, body::Bytes, http};
 use serde::Serialize;
 use std::error::Error;
 
@@ -9,13 +12,22 @@ pub const DEFAULT_MIME: &str = "application/octet-stream";
 #[macro_export]
 macro_rules! hyper_response {
     ($code: expr, $message: expr) => {
-        hyper::Response::builder()
+        $crate::hyper_tools::Response::builder()
             .status($code)
-            .body(Body::from($message))
+            .body($crate::hyper_tools::Body::from($message))
     };
     ($code: expr) => {
-        hyper::Response::builder().status($code).body(Body::empty())
+        $crate::hyper_tools::Response::builder()
+            .status($code)
+            .body($crate::hyper_tools::Body::empty())
     };
+}
+
+/// Adapt a hyper-static response one frame at a time, keeping headers and trailers.
+pub fn streamed_response(response: hyper_static::Streamed) -> Response<Body> {
+    response.map(|body| {
+        Body::new(body.map_frame(|frame| frame.map_data(|chunk| Bytes::from(Vec::from(chunk)))))
+    })
 }
 
 pub type HResult = std::result::Result<HContent, crate::Error>;
