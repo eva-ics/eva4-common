@@ -2,7 +2,7 @@
 name = "eva-common"
 version = "0.5.0"
 edition = "2024"
-authors = ["Serhij S. <div@altertech.com>"]
+authors = ["Serhij S. <s@g5.is>"]
 license = "Apache-2.0"
 repository = "https://github.com/eva-ics/eva4-common"
 description = "Commons for EVA ICS v4"
