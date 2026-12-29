@@ -1,6 +1,6 @@
 [package]
 name = "eva-common"
-version = "0.6.0"
+version = "0.5.1"
 edition = "2024"
 authors = ["Serhij S. <s@g5.is>"]
 license = "Apache-2.0"
